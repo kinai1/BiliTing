@@ -1,4 +1,4 @@
-name: Build BiliTing APK
+name: Build Android APK
 
 on:
   push:
@@ -18,17 +18,77 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Build Debug APK
+      - name: Inspect build script and manifest
         run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug
-          else
-            gradle assembleDebug
+          echo "=== build.ps1 ==="
+          cat build.ps1 || true
+          echo "=== AndroidManifest.xml ==="
+          cat AndroidManifest.xml
+
+      - name: Build Signed APK
+        run: |
+          set -e
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          SDKMANAGER=$(find "$ANDROID_HOME" -name "sdkmanager" 2>/dev/null | head -n 1)
+
+          if [ ! -f "$ANDROID_HOME/platforms/android-26/android.jar" ] && [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" "platforms;android-26" >/dev/null 2>&1 || true
           fi
+
+          if [ -f "$ANDROID_HOME/platforms/android-26/android.jar" ]; then
+            ANDROID_JAR="$ANDROID_HOME/platforms/android-26/android.jar"
+          else
+            ANDROID_JAR=$(ls -d "$ANDROID_HOME/platforms/android-"*/android.jar | sort -V | head -n 1)
+          fi
+
+          echo "使用 Build-Tools: $BUILD_TOOLS"
+          echo "使用 Platform: $ANDROID_JAR"
+
+          mkdir -p build/gen build/obj build/res_compiled build/apk
+
+          # 1. 編譯資源並產生 R.java 與基礎 APK
+          "$BUILD_TOOLS/aapt2" compile --dir res -o build/res_compiled/res.zip
+          "$BUILD_TOOLS/aapt2" link \
+            -o build/apk/app-unsigned.apk \
+            -I "$ANDROID_JAR" \
+            --manifest AndroidManifest.xml \
+            --java build/gen \
+            --auto-add-overlay \
+            build/res_compiled/res.zip
+
+          # 2. 編譯 Java 原始碼
+          find src build/gen -name "*.java" > build/sources.txt
+          javac -source 1.8 -target 1.8 -encoding UTF-8 \
+            -bootclasspath "$ANDROID_JAR" \
+            -d build/obj \
+            @build/sources.txt
+
+          # 3. 轉換為 DEX 位元碼
+          CLASS_FILES=$(find build/obj -name "*.class")
+          "$BUILD_TOOLS/d8" --min-api 26 --output build/apk/ --lib "$ANDROID_JAR" $CLASS_FILES
+
+          # 4. 打包 DEX、4-byte 對齊並進行 V1/V2 簽署
+          (cd build/apk && zip -u app-unsigned.apk classes.dex)
+          "$BUILD_TOOLS/zipalign" -f -p 4 build/apk/app-unsigned.apk build/apk/app-aligned.apk
+
+          keytool -genkeypair -v \
+            -keystore build/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build/debug.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out build/apk/E-Ink-News-Reader.apk \
+            build/apk/app-aligned.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BiliTing-APK
-          path: "**/build/outputs/apk/debug/*.apk"
+          name: E-Ink-News-Reader-APK
+          path: build/apk/E-Ink-News-Reader.apk
