@@ -7,9 +7,12 @@ import com.tingbili.app.data.api.dto.PageItem
 import com.tingbili.app.data.api.dto.PlayUrlData
 import com.tingbili.app.data.api.dto.SearchResult
 import com.tingbili.app.data.api.dto.WbiNav
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -35,24 +38,12 @@ interface BiliApiService {
         @Query("wts") wts: String
     ): BiliResponse<SearchResult>
 
-    /**
-     * 搜索兜底端点（POST，匿名可用）：
-     *   URL: https://api.bilibili.com/x/web-interface/search/all/v2
-     *   Body: form-encoded `keyword=&page=1` 等参数。
-     *   优点：无需 wbi 签名、风控宽松；缺点：返回字段结构略不同，需要客户端解析 result.video 内嵌。
-     *   当 wbi 端点风控被拦截（412/352）时调用此端点。
-     */
     @POST
     suspend fun searchFallback(
         @Url url: String = "https://api.bilibili.com/x/web-interface/search/all/v2",
         @Body body: okhttp3.RequestBody
-    ): okhttp3.ResponseBody
+    ): ResponseBody
 
-    /**
-     * 第三个兜底（websearch，无 wbi 风控）：
-     *   URL: https://api.bilibili.com/search?search_type=video&keyword=...&page=1
-     *   这是 web 站搜索调用的老接口，匿名风控非常宽松；返回字段同样需要手动解析。
-     */
     @GET
     suspend fun searchWeb(
         @Url url: String = "https://api.bilibili.com/search",
@@ -60,7 +51,7 @@ interface BiliApiService {
         @Query("keyword") keyword: String,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 30
-    ): okhttp3.ResponseBody
+    ): ResponseBody
 
     @GET("x/player/wbi/playurl")
     suspend fun playUrl(
@@ -72,6 +63,26 @@ interface BiliApiService {
         @Query("w_rid") wRid: String,
         @Query("wts") wts: String
     ): BiliResponse<PlayUrlData>
+
+    /** 播放器信息接口（含 AI 字幕列表，WBI 签名版） */
+    @GET("x/player/wbi/v2")
+    suspend fun playerV2Wbi(
+        @Query("bvid") bvid: String,
+        @Query("cid") cid: Long,
+        @Query("w_rid") wRid: String,
+        @Query("wts") wts: String
+    ): BiliResponse<PlayerV2Data>
+
+    /** 播放器信息接口（无 WBI 签名兜底） */
+    @GET("x/player/v2")
+    suspend fun playerV2(
+        @Query("bvid") bvid: String,
+        @Query("cid") cid: Long
+    ): BiliResponse<PlayerV2Data>
+
+    /** 下载 B 站字幕 JSON 文件 */
+    @GET
+    suspend fun downloadSubtitle(@Url url: String): ResponseBody
 
     @GET("audio/music-service-c/web/song/info")
     suspend fun audioInfo(@Query("sid") sid: Long): BiliResponse<AudioInfo>
@@ -93,11 +104,6 @@ interface BiliApiService {
         @Query("wts") wts: String
     ): BiliResponse<AuthorVideosData>
 
-    /**
-     * 旧版 UP 主投稿接口（/x/space/arc/search）：
-     *   优点：不需要 wbi 签名、风控宽松；缺点：官方文档不公开，仍可用一段时间。
-     *   实际请求时 B 站要求固定参数：keyword="" order=pubdate platform=web web_location=1550101。
-     */
     @GET("x/space/arc/search")
     suspend fun authorVideosLegacy(
         @Query("mid") mid: Long,
@@ -110,11 +116,44 @@ interface BiliApiService {
     ): BiliResponse<AuthorVideosData>
 }
 
-@kotlinx.serialization.Serializable
+@Serializable
 data class AudioInfo(
     val title: String = "",
     val author: String = "",
-    @kotlinx.serialization.SerialName("duration") val durationSec: Long = 0
+    @SerialName("duration") val durationSec: Long = 0
+)
+
+@Serializable
+data class PlayerV2Data(
+    val subtitle: SubtitleSection? = null
+)
+
+@Serializable
+data class SubtitleSection(
+    val subtitles: List<SubtitleTrackDto> = emptyList()
+)
+
+@Serializable
+data class SubtitleTrackDto(
+    val id: Long = 0L,
+    @SerialName("id_str") val idStr: String = "",
+    val lan: String = "",
+    @SerialName("lan_doc") val lanDoc: String = "",
+    @SerialName("subtitle_url") val subtitleUrl: String = "",
+    @SerialName("ai_type") val aiType: Int = 0,
+    @SerialName("ai_status") val aiStatus: Int = 0
+)
+
+@Serializable
+data class SubtitleFileDto(
+    val body: List<SubtitleCueDto> = emptyList()
+)
+
+@Serializable
+data class SubtitleCueDto(
+    val from: Double = 0.0,
+    val to: Double = 0.0,
+    val content: String = ""
 )
 
 fun buildHttpClient(cookieHeader: String): OkHttpClient =
