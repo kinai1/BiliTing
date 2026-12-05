@@ -11,11 +11,39 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.tingbili.app.data.local.BookRecord
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+data class SubtitleTrack(
+    val id: String,
+    val lan: String,
+    val label: String,
+    val url: String,
+    val isAi: Boolean
+)
+
+data class SubtitleCue(
+    val fromMs: Long,
+    val toMs: Long,
+    val content: String
+)
+
+data class SubtitleState(
+    val enabled: Boolean = true,
+    val loading: Boolean = false,
+    val tracks: List<SubtitleTrack> = emptyList(),
+    val selectedIndex: Int = 0,
+    val cues: List<SubtitleCue> = emptyList()
+)
 
 class PlayerHolder(context: Context) {
     private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val dataSourceFactory = DefaultHttpDataSource.Factory()
         .setDefaultRequestProperties(
@@ -47,6 +75,14 @@ class PlayerHolder(context: Context) {
 
     private val _record = MutableStateFlow<BookRecord?>(null)
     val record: StateFlow<BookRecord?> = _record
+
+    private val _subtitles = MutableStateFlow(SubtitleState())
+    val subtitles: StateFlow<SubtitleState> = _subtitles
+
+    private var subtitleJob: Job? = null
+    private var loadedVideoKey: String = ""
+    private var cueLoader: (suspend (String) -> List<SubtitleCue>)? = null
+    private val cueCache = mutableMapOf<String, List<SubtitleCue>>()
 
     private var queue: List<PartItem> = emptyList()
     private var queueIndex = 0
@@ -83,6 +119,107 @@ class PlayerHolder(context: Context) {
         player.seekTo(positionMs)
         player.prepare()
         player.play()
+    }
+
+    fun clearSubtitles() {
+        subtitleJob?.cancel()
+        loadedVideoKey = ""
+        cueLoader = null
+        cueCache.clear()
+        _subtitles.value = SubtitleState(enabled = _subtitles.value.enabled)
+    }
+
+    fun loadSubtitles(
+        bvid: String,
+        cid: Long,
+        tracksLoader: suspend (String, Long) -> List<SubtitleTrack>,
+        cuesLoader: suspend (String) -> List<SubtitleCue>
+    ) {
+        val key = "$bvid:$cid"
+        this.cueLoader = cuesLoader
+        if (loadedVideoKey == key && _subtitles.value.tracks.isNotEmpty()) {
+            return
+        }
+        subtitleJob?.cancel()
+        loadedVideoKey = key
+        cueCache.clear()
+        val keepEnabled = _subtitles.value.enabled
+        _subtitles.value = SubtitleState(enabled = keepEnabled, loading = true)
+
+        subtitleJob = scope.launch {
+            val tracks = runCatching { tracksLoader(bvid, cid) }.getOrDefault(emptyList())
+            if (tracks.isEmpty()) {
+                _subtitles.value = SubtitleState(enabled = _subtitles.value.enabled, loading = false)
+                return@launch
+            }
+            val firstCues = runCatching { cuesLoader(tracks[0].url) }.getOrDefault(emptyList())
+            cueCache[tracks[0].url] = firstCues
+            _subtitles.value = SubtitleState(
+                enabled = _subtitles.value.enabled,
+                loading = false,
+                tracks = tracks,
+                selectedIndex = 0,
+                cues = firstCues
+            )
+        }
+    }
+
+    fun setSubtitleEnabled(enabled: Boolean) {
+        _subtitles.value = _subtitles.value.copy(enabled = enabled)
+    }
+
+    fun selectSubtitleTrack(index: Int) {
+        val cur = _subtitles.value
+        if (index !in cur.tracks.indices) return
+        val track = cur.tracks[index]
+        val cached = cueCache[track.url]
+        if (cached != null) {
+            _subtitles.value = cur.copy(
+                enabled = true,
+                loading = false,
+                selectedIndex = index,
+                cues = cached
+            )
+            return
+        }
+        val loader = cueLoader ?: return
+        subtitleJob?.cancel()
+        _subtitles.value = cur.copy(enabled = true, loading = true, selectedIndex = index, cues = emptyList())
+        subtitleJob = scope.launch {
+            val cues = runCatching { loader(track.url) }.getOrDefault(emptyList())
+            cueCache[track.url] = cues
+            _subtitles.value = _subtitles.value.copy(
+                enabled = true,
+                loading = false,
+                selectedIndex = index,
+                cues = cues
+            )
+        }
+    }
+
+    fun findCueAt(positionMs: Long): Pair<Int, SubtitleCue?> {
+        val cues = _subtitles.value.cues
+        if (cues.isEmpty()) return -1 to null
+        var low = 0
+        var high = cues.size - 1
+        var candidate = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val cue = cues[mid]
+            if (cue.fromMs <= positionMs) {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if (candidate >= 0) {
+            val cue = cues[candidate]
+            if (positionMs <= cue.toMs + 150L) {
+                return candidate to cue
+            }
+        }
+        return -1 to null
     }
 
     fun currentQueue(): List<PartItem> = queue
