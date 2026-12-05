@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +17,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +37,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,16 +65,6 @@ import com.tingbili.app.player.PartItem
 import com.tingbili.app.util.CoverUtil
 import com.tingbili.app.util.FormatUtil
 
-/**
- * 播放页布局（借鉴成熟听书 App：
- *   顶栏返回 + 收藏 →
- *   中央大封面 →
- *   标题/副标题紧贴封面下沿 →
- *   进度条 + 当前/总时长 →
- *   大播放按钮 + 倍速/定时/选集 横排）
- *
- * 注：书签（TimelineMarks）已移除。
- */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
@@ -93,8 +86,11 @@ fun PlayerScreen(
     var showSpeed by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var showParts by remember { mutableStateOf(false) }
+    var showSubtitles by remember { mutableStateOf(false) }
     val partsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val subtitleSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val fav = s.record?.isFavorite == true
+    val hasSubtitles = s.subtitleTracks.isNotEmpty()
 
     Box(
         Modifier
@@ -138,7 +134,7 @@ fun PlayerScreen(
                 }
             }
 
-            // ===== 中央：封面（自适应屏幕高度，避免与下方紧贴的标题隔太远）=====
+            // ===== 中央：封面 =====
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -149,7 +145,7 @@ fun PlayerScreen(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     shadowElevation = 10.dp,
-                    modifier = Modifier.size(260.dp)
+                    modifier = Modifier.size(236.dp)
                 ) {
                     val coverUrl = CoverUtil.normalize(record.cover)
                     var coverFailed by remember { mutableStateOf(false) }
@@ -210,7 +206,43 @@ fun PlayerScreen(
                 }
             }
 
-            // ===== 标题/副标题 紧贴封面下沿 =====
+            // ===== 实时 AI 字幕展示卡片（播放时同步显示，点击可查看全文/切换轨道）=====
+            if (s.subtitleEnabled && (s.subtitleLoading || hasSubtitles)) {
+                val activeTrack = s.subtitleTracks.getOrNull(s.selectedSubtitleIndex)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .clickable { showSubtitles = true }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        val displayLine = when {
+                            s.subtitleLoading -> "正在加载 AI 字幕..."
+                            s.currentSubtitleText.isNotBlank() -> s.currentSubtitleText
+                            s.subtitleCues.isNotEmpty() -> "（等待对白 · ${activeTrack?.label ?: "AI 字幕"}）"
+                            else -> "暂无字幕内容"
+                        }
+                        Text(
+                            text = displayLine,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // ===== 标题/副标题 =====
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -258,7 +290,7 @@ fun PlayerScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
 
             // ===== 进度条 + 时间码 =====
             Slider(
@@ -279,7 +311,7 @@ fun PlayerScreen(
                 Text(FormatUtil.progress(s.durationMs), style = MaterialTheme.typography.bodySmall)
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             // ===== 大播放按钮 + 上/下一集 =====
             Row(
@@ -305,7 +337,7 @@ fun PlayerScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // ===== 倍速 / 定时 / 选集 =====
+            // ===== 倍速 / 定时 / 字幕 / 选集 =====
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -319,10 +351,149 @@ fun PlayerScreen(
                     label = if (s.sleepRemainSec > 0) "剩余" else "定时"
                 ) { showSleep = true }
                 SubAction(
+                    icon = when {
+                        s.subtitleLoading -> "..."
+                        hasSubtitles && s.subtitleEnabled -> "AI"
+                        hasSubtitles -> "关"
+                        else -> "无"
+                    },
+                    label = "字幕",
+                    highlight = hasSubtitles && s.subtitleEnabled
+                ) { showSubtitles = true }
+                SubAction(
                     icon = if (s.queue.isNotEmpty()) "${s.queue.size}集" else "单集",
                     label = "选集",
                     highlight = s.queue.isNotEmpty()
                 ) { showParts = true }
+            }
+        }
+    }
+
+    // AI 字幕设置与全文时间轴弹窗
+    if (showSubtitles) {
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = (s.activeSubtitleIndex - 2).coerceAtLeast(0)
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showSubtitles = false },
+            sheetState = subtitleSheetState
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .wrapContentHeight()
+                    .padding(bottom = 16.dp)
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "AI 字幕（点击句子可跳转）",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (s.subtitleEnabled) "显示" else "隐藏",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = s.subtitleEnabled,
+                            onCheckedChange = { viewModel.toggleSubtitleEnabled() }
+                        )
+                    }
+                }
+
+                if (s.subtitleTracks.isNotEmpty()) {
+                    LazyRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(s.subtitleTracks) { idx, track ->
+                            FilterChip(
+                                selected = idx == s.selectedSubtitleIndex,
+                                onClick = { viewModel.selectSubtitleTrack(idx) },
+                                label = { Text(track.label) }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(Modifier.padding(top = 6.dp))
+
+                when {
+                    s.subtitleLoading -> {
+                        Text(
+                            "正在获取 AI 字幕...",
+                            modifier = Modifier.fillMaxWidth().padding(40.dp),
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    s.subtitleTracks.isEmpty() -> {
+                        Text(
+                            "当前视频暂无可用 AI 字幕\n（B 站需在设置页登录账号后才能获取 AI 字幕）",
+                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    s.subtitleCues.isEmpty() -> {
+                        Text(
+                            "该字幕轨道为空",
+                            modifier = Modifier.fillMaxWidth().padding(40.dp),
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth().height(360.dp)
+                        ) {
+                            itemsIndexed(s.subtitleCues) { idx, cue ->
+                                val active = idx == s.activeSubtitleIndex
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.seekTo(cue.fromMs)
+                                            showSubtitles = false
+                                        }
+                                        .background(
+                                            if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                            else Color.Transparent
+                                        )
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        FormatUtil.progress(cue.fromMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(52.dp).padding(top = 2.dp)
+                                    )
+                                    Text(
+                                        cue.content,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (active) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
