@@ -5,6 +5,8 @@ import com.tingbili.app.data.api.BiliApiService
 import com.tingbili.app.data.api.PlayUrlApi
 import com.tingbili.app.data.local.BookRecord
 import com.tingbili.app.player.PartItem
+import com.tingbili.app.player.SubtitleCue
+import com.tingbili.app.player.SubtitleTrack
 
 class PlayRepository(
     private val playUrlApi: PlayUrlApi,
@@ -17,6 +19,14 @@ class PlayRepository(
         auid != null -> audioApi.url(auid)
         else -> null
     }
+
+    /** 获取视频 AI / CC 字幕轨道列表 */
+    suspend fun resolveSubtitleTracks(bvid: String, cid: Long): List<SubtitleTrack> =
+        runCatching { playUrlApi.subtitleTracks(bvid, cid) }.getOrDefault(emptyList())
+
+    /** 下载并解析指定字幕轨道的时间轴内容 */
+    suspend fun resolveSubtitleCues(subtitleUrl: String): List<SubtitleCue> =
+        runCatching { playUrlApi.subtitleCues(subtitleUrl) }.getOrDefault(emptyList())
 
     /**
      * 视频分P 信息 → 播放记录 + 播放队列。
