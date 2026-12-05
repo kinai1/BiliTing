@@ -14,6 +14,8 @@ import com.tingbili.app.player.PartItem
 import com.tingbili.app.player.PlayerHolder
 import com.tingbili.app.player.PlayerLauncher
 import com.tingbili.app.player.SleepTimer
+import com.tingbili.app.player.SubtitleCue
+import com.tingbili.app.player.SubtitleTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +36,14 @@ class PlayerViewModel(
         val sleepRemainSec: Int = -1,
         val sleepEndOfTrack: Boolean = false,
         val queue: List<PartItem> = emptyList(),
-        val queueIndex: Int = 0
+        val queueIndex: Int = 0,
+        val subtitleEnabled: Boolean = true,
+        val subtitleLoading: Boolean = false,
+        val subtitleTracks: List<SubtitleTrack> = emptyList(),
+        val selectedSubtitleIndex: Int = 0,
+        val subtitleCues: List<SubtitleCue> = emptyList(),
+        val activeSubtitleIndex: Int = -1,
+        val currentSubtitleText: String = ""
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -67,18 +76,33 @@ class PlayerViewModel(
                 } else if (!ended) {
                     autoNextFired = false
                 }
+                val posMs = p.currentPosition
+                val subState = holder.subtitles.value
+                val (cueIdx, activeCue) = if (subState.enabled) {
+                    holder.findCueAt(posMs)
+                } else {
+                    -1 to null
+                }
+
                 _state.value = UiState(
                     record = holder.record.value,
                     isPlaying = p.isPlaying,
-                    positionMs = p.currentPosition,
+                    positionMs = posMs,
                     durationMs = p.duration.coerceAtLeast(0L),
                     speed = p.playbackParameters.speed,
                     sleepRemainSec = sleepRemain,
                     sleepEndOfTrack = sleepTimer.isEndOfTrack(),
                     queue = holder.currentQueue(),
-                    queueIndex = holder.currentQueueIndex()
+                    queueIndex = holder.currentQueueIndex(),
+                    subtitleEnabled = subState.enabled,
+                    subtitleLoading = subState.loading,
+                    subtitleTracks = subState.tracks,
+                    selectedSubtitleIndex = subState.selectedIndex,
+                    subtitleCues = subState.cues,
+                    activeSubtitleIndex = cueIdx,
+                    currentSubtitleText = activeCue?.content.orEmpty()
                 )
-                delay(500)
+                delay(150)
             }
         }
     }
@@ -89,6 +113,14 @@ class PlayerViewModel(
         viewModelScope.launch { settings.setPlaybackSpeed(v) }
     }
     fun seekTo(ms: Long) { holder.seekTo(ms) }
+
+    fun toggleSubtitleEnabled() {
+        holder.setSubtitleEnabled(!holder.subtitles.value.enabled)
+    }
+
+    fun selectSubtitleTrack(index: Int) {
+        holder.selectSubtitleTrack(index)
+    }
 
     fun nextPart() = viewModelScope.launch { launcher.nextPart() }
     fun prevPart() = viewModelScope.launch { launcher.prevPart() }
