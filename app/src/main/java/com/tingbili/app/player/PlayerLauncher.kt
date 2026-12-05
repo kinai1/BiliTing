@@ -34,6 +34,7 @@ class PlayerLauncher(
                 ownerMid = item.uid,
                 ownerAvatar = item.upic
             )
+            holder.clearSubtitles()
             holder.play(record, url, emptyList(), 0L, 1.0f)
             library.recordPlayed(record)
         } else {
@@ -45,8 +46,10 @@ class PlayerLauncher(
                 ownerMid = item.uid,
                 ownerAvatar = item.upic.ifBlank { record.ownerAvatar }
             )
-            val url = playRepo.resolveAudioUrl(r.bvid, r.currentCid, null) ?: return
+            val cid = r.currentCid ?: return
+            val url = playRepo.resolveAudioUrl(r.bvid, cid, null) ?: return
             holder.play(r, url, queue, 0L, 1.0f)
+            triggerSubtitles(item.bvid, cid)
             library.recordPlayed(r)
         }
     }
@@ -60,6 +63,7 @@ class PlayerLauncher(
             if (auid == null || auid <= 0L) return
             val url = playRepo.resolveAudioUrl(null, null, auid) ?: return
             val r = existing.copy(progressMs = 0L)
+            holder.clearSubtitles()
             holder.play(r, url, emptyList(), positionMs, 1.0f)
             library.recordPlayed(r)
         } else {
@@ -79,6 +83,7 @@ class PlayerLauncher(
             )
             holder.play(r, url, queue, positionMs, existing.speed.coerceAtLeast(0.5f))
             holder.moveQueueTo(idx)
+            triggerSubtitles(bvid, cid)
             library.recordPlayed(r)
         }
     }
@@ -114,6 +119,16 @@ class PlayerLauncher(
         val r = cur.copy(currentCid = item.cid, currentPart = index + 1, progressMs = 0L)
         holder.play(r, url, queue, 0L, 1.0f)
         holder.moveQueueTo(index)
+        triggerSubtitles(item.bvid, item.cid)
         library.recordPlayed(r)
+    }
+
+    private fun triggerSubtitles(bvid: String, cid: Long) {
+        holder.loadSubtitles(
+            bvid = bvid,
+            cid = cid,
+            tracksLoader = { b, c -> playRepo.resolveSubtitleTracks(b, c) },
+            cuesLoader = { url -> playRepo.resolveSubtitleCues(url) }
+        )
     }
 }
