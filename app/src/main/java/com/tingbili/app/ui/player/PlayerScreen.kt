@@ -206,7 +206,7 @@ fun PlayerScreen(
                 }
             }
 
-            // ===== 实时 AI 字幕展示卡片（播放时同步显示，点击可查看全文/切换轨道）=====
+            // ===== 实时 AI 字幕展示卡片 =====
             if (s.subtitleEnabled && (s.subtitleLoading || hasSubtitles)) {
                 val activeTrack = s.subtitleTracks.getOrNull(s.selectedSubtitleIndex)
                 Surface(
@@ -290,7 +290,23 @@ fun PlayerScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // ===== 缓冲 / 错误状态提示 =====
+            if (s.playerError != null || s.isBuffering) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (s.playerError != null) "播放异常（${s.playerError}），点击 ▶ 重新加载" else "正在缓冲音频流...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (s.playerError != null) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clickable { if (s.playerError != null) viewModel.toggle() }
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
 
             // ===== 进度条 + 时间码 =====
             Slider(
