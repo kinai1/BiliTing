@@ -30,6 +30,8 @@ class PlayerViewModel(
     data class UiState(
         val record: BookRecord? = null,
         val isPlaying: Boolean = false,
+        val isBuffering: Boolean = false,
+        val playerError: String? = null,
         val positionMs: Long = 0L,
         val durationMs: Long = 0L,
         val speed: Float = 1.0f,
@@ -87,6 +89,8 @@ class PlayerViewModel(
                 _state.value = UiState(
                     record = holder.record.value,
                     isPlaying = p.isPlaying,
+                    isBuffering = p.playbackState == Player.STATE_BUFFERING,
+                    playerError = holder.playerError.value,
                     positionMs = posMs,
                     durationMs = p.duration.coerceAtLeast(0L),
                     speed = p.playbackParameters.speed,
@@ -107,7 +111,15 @@ class PlayerViewModel(
         }
     }
 
-    fun toggle() { holder.togglePlay() }
+    fun toggle() {
+        val p = holder.player
+        if (!p.isPlaying && p.playbackState == Player.STATE_IDLE && holder.record.value != null) {
+            viewModelScope.launch { launcher.reloadCurrent() }
+        } else {
+            holder.togglePlay()
+        }
+    }
+
     fun setSpeed(v: Float) {
         holder.setSpeed(v)
         viewModelScope.launch { settings.setPlaybackSpeed(v) }
