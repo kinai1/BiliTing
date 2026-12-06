@@ -6,10 +6,6 @@ import com.tingbili.app.data.repo.LibraryRepository
 import com.tingbili.app.data.repo.PlayRepository
 import com.tingbili.app.data.repo.SearchRepository
 
-/**
- * 播放拉起器：把任意入口（搜索/书架/历史）转成 ExoPlayer 播放，并写本地记录。
- * 队列元素使用 PartItem（含 part 名称与时长），音频记录队列为空。
- */
 class PlayerLauncher(
     private val holder: PlayerHolder,
     private val playRepo: PlayRepository,
@@ -17,12 +13,15 @@ class PlayerLauncher(
 ) {
     /** 搜索结果点击播放：video 走 pagelist→resolveVideo→第一P；audio 走音频区 */
     suspend fun playSearchItem(item: SearchItem) {
-        // 封面：video 用 pic，audio 用 cover
         val cover = if (item.cover.isNotBlank()) item.cover else item.pic
         if (item.type == "audio" || item.bvid.isBlank()) {
             val auid = item.aid
             if (auid <= 0L) return
-            val url = playRepo.resolveAudioUrl(null, null, auid) ?: return
+            val url = playRepo.resolveAudioUrl(null, null, auid)
+            if (url == null) {
+                holder.setError("获取音频地址失败")
+                return
+            }
             val record = BookRecord(
                 id = "audio:$auid",
                 title = SearchRepository.stripHtml(item.title),
@@ -38,7 +37,10 @@ class PlayerLauncher(
             holder.play(record, url, emptyList(), 0L, 1.0f)
             library.recordPlayed(record)
         } else {
-            val (record, queue) = playRepo.resolveVideo(item.bvid) ?: return
+            val (record, queue) = playRepo.resolveVideo(item.bvid) ?: run {
+                holder.setError("获取视频分P失败")
+                return
+            }
             val r = record.copy(
                 title = record.title.ifBlank { SearchRepository.stripHtml(item.title) },
                 owner = record.owner.ifBlank { item.author },
@@ -47,7 +49,11 @@ class PlayerLauncher(
                 ownerAvatar = item.upic.ifBlank { record.ownerAvatar }
             )
             val cid = r.currentCid ?: return
-            val url = playRepo.resolveAudioUrl(r.bvid, cid, null) ?: return
+            val url = playRepo.resolveAudioUrl(r.bvid, cid, null)
+            if (url == null) {
+                holder.setError("获取视频音频流失败（请检查网络或登录状态）")
+                return
+            }
             holder.play(r, url, queue, 0L, 1.0f)
             triggerSubtitles(item.bvid, cid)
             library.recordPlayed(r)
@@ -61,19 +67,26 @@ class PlayerLauncher(
         if (existing.type == "audio" || existing.bvid.isNullOrBlank()) {
             val auid = existing.auid
             if (auid == null || auid <= 0L) return
-            val url = playRepo.resolveAudioUrl(null, null, auid) ?: return
+            val url = playRepo.resolveAudioUrl(null, null, auid)
+            if (url == null) {
+                holder.setError("获取音频地址失败")
+                return
+            }
             val r = existing.copy(progressMs = 0L)
             holder.clearSubtitles()
             holder.play(r, url, emptyList(), positionMs, 1.0f)
             library.recordPlayed(r)
         } else {
             val bvid = existing.bvid!!
-            // 优先重建完整分P 队列；pagelist 失败则退回单P
             val queue = playRepo.resolveVideo(bvid)?.second
                 ?: listOf(PartItem(bvid, existing.currentCid ?: 0L, "", 0L))
                     .filter { it.cid > 0L }
             val cid = existing.currentCid ?: queue.firstOrNull()?.cid ?: return
-            val url = playRepo.resolveAudioUrl(bvid, cid, null) ?: return
+            val url = playRepo.resolveAudioUrl(bvid, cid, null)
+            if (url == null) {
+                holder.setError("获取视频音频流失败")
+                return
+            }
             val idx = queue.indexOfFirst { it.cid == cid }.coerceAtLeast(0)
             val r = existing.copy(
                 progressMs = 0L,
@@ -88,7 +101,35 @@ class PlayerLauncher(
         }
     }
 
-    /** 下一集：队列下标 +1 后解析播放（从头），写记录 */
+    /** 当播放器处于 STATE_IDLE（如音频链接过期或加载失败）时，重新解析最新流地址并恢复播放 */
+    suspend fun reloadCurrent() {
+        val cur = holder.record.value ?: return
+        val pos = holder.player.currentPosition.coerceAtLeast(0L)
+        val speed = holder.player.playbackParameters.speed.coerceAtLeast(0.5f)
+        if (cur.type == "audio" || cur.bvid.isNullOrBlank()) {
+            val auid = cur.auid ?: return
+            val url = playRepo.resolveAudioUrl(null, null, auid)
+            if (url == null) {
+                holder.setError("重新获取音频地址失败")
+                return
+            }
+            holder.play(cur, url, emptyList(), pos, speed)
+        } else {
+            val bvid = cur.bvid ?: return
+            val cid = cur.currentCid ?: return
+            val queue = holder.currentQueue()
+            val idx = holder.currentQueueIndex()
+            val url = playRepo.resolveAudioUrl(bvid, cid, null)
+            if (url == null) {
+                holder.setError("重新获取视频音频流失败")
+                return
+            }
+            holder.play(cur, url, queue, pos, speed)
+            holder.moveQueueTo(idx)
+            triggerSubtitles(bvid, cid)
+        }
+    }
+
     suspend fun nextPart() {
         val queue = holder.currentQueue()
         if (queue.isEmpty()) return
@@ -97,7 +138,6 @@ class PlayerLauncher(
         playQueueItem(queue, next)
     }
 
-    /** 上一集：队列下标 -1 */
     suspend fun prevPart() {
         val queue = holder.currentQueue()
         val prev = holder.currentQueueIndex() - 1
@@ -105,7 +145,6 @@ class PlayerLauncher(
         playQueueItem(queue, prev)
     }
 
-    /** 跳转到指定队列下标 */
     suspend fun jumpToPart(index: Int) {
         val queue = holder.currentQueue()
         if (index !in queue.indices) return
@@ -114,7 +153,11 @@ class PlayerLauncher(
 
     private suspend fun playQueueItem(queue: List<PartItem>, index: Int) {
         val item = queue[index]
-        val url = playRepo.resolveAudioUrl(item.bvid, item.cid, null) ?: return
+        val url = playRepo.resolveAudioUrl(item.bvid, item.cid, null)
+        if (url == null) {
+            holder.setError("获取分P音频流失败")
+            return
+        }
         val cur = holder.record.value ?: return
         val r = cur.copy(currentCid = item.cid, currentPart = index + 1, progressMs = 0L)
         holder.play(r, url, queue, 0L, 1.0f)
