@@ -64,6 +64,16 @@ interface BiliApiService {
         @Query("wts") wts: String
     ): BiliResponse<PlayUrlData>
 
+    /** 无 WBI 签名的播放地址兜底接口 */
+    @GET("x/player/playurl")
+    suspend fun playUrlLegacy(
+        @Query("bvid") bvid: String,
+        @Query("cid") cid: Long,
+        @Query("qn") qn: Int = 64,
+        @Query("fnval") fnval: Int = 16,
+        @Query("fourk") fourk: Int = 0
+    ): BiliResponse<PlayUrlData>
+
     /** 播放器信息接口（含 AI 字幕列表，WBI 签名版） */
     @GET("x/player/wbi/v2")
     suspend fun playerV2Wbi(
@@ -90,11 +100,9 @@ interface BiliApiService {
     @GET("audio/music-service-c/web/url")
     suspend fun audioUrl(@Query("sid") sid: Long): BiliResponse<AudioUrlData>
 
-    /** 分P cid 列表：比 view 风控宽松，无需 wbi 签名（view 匿名请求易被 412 拦截） */
     @GET("x/player/pagelist")
     suspend fun pagelist(@Query("bvid") bvid: String): BiliResponse<List<PageItem>>
 
-    /** UP主全部投稿，按时间倒序分页 */
     @GET("x/space/wbi/arc/search")
     suspend fun authorVideos(
         @Query("mid") mid: Long,
